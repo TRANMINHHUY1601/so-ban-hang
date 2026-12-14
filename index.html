@@ -117,6 +117,7 @@ label.f{display:block;font-size:13px;color:var(--mu);margin:10px 0 4px}
 .sum{margin-top:12px}.sum div{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
 .sum .tot{font-size:clamp(26px,7vw,36px);font-weight:700;border-top:2px solid #16230f;margin-top:6px;padding-top:8px}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.lnk{background:none;border:0;padding:0;margin:0;min-height:0;height:auto;color:var(--sky);text-decoration:underline;font:inherit;cursor:pointer}
 .seg{display:flex;border:1px solid #d5d8c6;border-radius:10px;overflow:hidden;flex:none}
 .seg button{min-height:44px;padding:0 12px;border:0;background:#fff;cursor:pointer;font-weight:700;color:#16230f}.seg button.on{background:var(--pk);color:var(--pkt)}
 .editing{background:var(--yl);color:#16230f;border-radius:10px;padding:8px 12px;font-weight:600;margin-bottom:10px}
@@ -542,6 +543,25 @@ function renderSale(){{const act=S.events.filter(ev=>evActive(ev));const b=$('#e
     :`<div class="empty" style="grid-column:1/-1">${S.products.length?'Không có sản phẩm khớp tìm kiếm.':'Chưa có sản phẩm nào. Vào tab Sản phẩm để thêm hàng, hoặc mở Cài đặt và bấm Tạo dữ liệu mẫu để dùng thử.'}</div>`;
   renderCart();
 }
+/* Giảm giá từng món: base = giá gốc lúc thêm vào đơn, price = giá bán sau giảm. */
+const ldOf=i=>i&&!i.gift&&i.base>i.price?i.base-i.price:0;
+const ldTotal=items=>(items||[]).reduce((t,i)=>t+ldOf(i)*i.qty,0);
+const staffLdMax=()=>S.settings.staffLd??-1;
+/* Hiện thông tin chuyển khoản trên hóa đơn: all = luôn, due = chỉ khi còn phải trả, off = không */
+const bkShow=o=>{const m=S.settings.billBank||'all';return m==='off'?false:m==='due'?o.status!=='cancelled'&&balOf(o)>0:true};
+const footL=()=>{const f=(S.settings.foot||'').trim();return f?f.split('\n').map(x=>x.trim()).filter(Boolean):['Cảm ơn quý khách!']};
+let LDK=-1,LDM='amt';
+function ldNew(base,v){return Math.max(0,Math.min(base,Math.round(LDM==='pct'?base*(1-Math.min(100,v)/100):LDM==='set'?v:base-v)))}
+function ldPrev(){const i=cart.items[LDK];if(!i)return;const base=i.base||i.price,raw=$('#ldV').value,v=LDM==='pct'?(parseFloat(String(raw).replace(',','.'))||0):num(raw),np=ldNew(base,v),d=base-np,mx=role==='staff'?staffLdMax():-1,pc=base>0?d/base*100:0;
+  const over=mx>0&&pc>mx+1e-9;$('#ldPrev').innerHTML=raw===''?'<p class="sm mu" style="margin:0">Nhập mức giảm để xem giá mới.</p>':`<div class="kv"><span>Giá bán mới</span><b class="money">${fmt(np)}</b></div><div class="kv"><span class="mu">Giảm mỗi món</span><span class="money">${fmt(d)} (${Math.round(pc*10)/10}%)</span></div><div class="kv"><span class="mu">Thành tiền ${vq(i.qty)} món</span><span class="money">${fmt(np*i.qty)}</span></div>${over?`<p class="sm" style="color:var(--rd);margin:6px 0 0">Nhân viên chỉ được giảm tối đa ${mx}%.</p>`:''}`;return {np,over}}
+function lnDiscForm(k){const i=cart.items[k];if(!i||i.gift)return;const mx=role==='staff'?staffLdMax():-1;if(mx===0){toast('Nhân viên chưa được phép giảm giá từng món');return}
+  LDK=k;const base=i.base||i.price,cur=ldOf(i);
+  openSheet(`<h3>Giảm giá: ${esc(i.name)}${i.variant?' ('+esc(i.variant)+')':''}</h3><p class="sm mu" style="margin-top:0">Giá gốc ${fmt(base)} · số lượng ${vq(i.qty)}${cur?' · đang giảm '+fmt(cur)+'/món':''}${mx>0?' · nhân viên giảm tối đa '+mx+'%':''}</p>
+  <div class="seg" id="ldSeg" style="margin-bottom:8px">${[['amt','Giảm tiền/món'],['pct','Giảm %'],['set','Giá bán mới']].map(([v,l])=>`<button data-a="ld-mode" data-v="${v}" class="${v===LDM?'on':''}">${l}</button>`).join('')}</div>
+  <input id="ldV" type="text" inputmode="${LDM==='pct'?'decimal':'numeric'}" class="${LDM==='pct'?'':'mny'}" autocomplete="off" placeholder="${LDM==='pct'?'Ví dụ 10':LDM==='set'?'Ví dụ '+vn(Math.round(base*0.9/1000)*1000):'Ví dụ 5.000'}">
+  <div class="card" id="ldPrev" style="margin-top:8px"></div>
+  <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-a="ld-clear">Bỏ giảm giá</button><button class="btn pri" data-a="ld-ok">Áp dụng</button></div>`);
+  bindMoney($('#sheet'));$('#sheet').oninput=()=>ldPrev();ldPrev();setTimeout(()=>{const e=$('#ldV');if(e)e.focus()},80)}
 function calc(){
   const sub=cart.items.reduce((s,i)=>s+i.qty*i.price,0);
   const dv=cart.dtype==='pct'?Math.min(100,parseFloat(String($('#disc').value).replace(',','.'))||0):num($('#disc').value);
@@ -556,7 +576,7 @@ function calc(){
 }
 function renderCart(){
   $('#editBar').innerHTML=cart.edit?`<div class="editing">Đang sửa đơn ${esc((oById(cart.edit)||{}).code||'')}. Bấm Làm mới để bỏ sửa.</div>`:'';
-  $('#cartLines').innerHTML=cart.items.length?cart.items.map((i,k)=>`<div class="line"><div><b>${esc(i.name)}</b><div class="mu sm">${esc(i.variant||'')} · <span class="money">${fmt(i.price)}</span></div></div><div class="step"><button data-a="dec" data-i="${k}" aria-label="Giảm">−</button><input class="qin" data-qi="${k}" type="text" inputmode="decimal" autocomplete="off" value="${dq(i.qty)}" aria-label="Số lượng ${esc(i.name)}"><button data-a="inc" data-i="${k}" aria-label="Tăng">+</button></div><b class="money">${fmt(i.qty*i.price)}</b></div>`).join('')
+  $('#cartLines').innerHTML=cart.items.length?cart.items.map((i,k)=>`<div class="line"><div><b>${esc(i.name)}</b><div class="mu sm">${i.variant?esc(i.variant)+' · ':''}${ldOf(i)?`<s>${fmt(i.base)}</s> <span class="money" style="color:var(--pk)">${fmt(i.price)}</span>`:`<span class="money">${fmt(i.price)}</span>`} · <button class="lnk" data-a="ln-disc" data-i="${k}">${ldOf(i)?'sửa giảm':'giảm giá'}</button></div></div><div class="step"><button data-a="dec" data-i="${k}" aria-label="Giảm">−</button><input class="qin" data-qi="${k}" type="text" inputmode="decimal" autocomplete="off" value="${dq(i.qty)}" aria-label="Số lượng ${esc(i.name)}"><button data-a="inc" data-i="${k}" aria-label="Tăng">+</button></div><b class="money">${fmt(i.qty*i.price)}</b></div>`).join('')
     :`<p class="mu sm">Chạm vào sản phẩm bên trái để thêm vào đơn.</p>`;
   {const qb=$('#cartQR');if(qb)qb.innerHTML=cart.pay==='Chuyển khoản'&&vqOn()&&cart.items.length?'<button class="btn sm sky" data-a="cart-qr" style="margin-top:6px">Hiện mã QR cho khách quét</button>':''}
   $('#payChips').innerHTML=PAY.map(m=>`<button class="chip ${m===cart.pay?'on':''}" data-a="pay" data-v="${m}">${m}</button>`).join('');
@@ -565,7 +585,7 @@ function renderCart(){
   const c=calc(),debt=Math.max(0,c.total-c.paid);
   const PB=[...c.P.lines.map(l=>({eid:l.eid,t:`${esc(l.name)}: giảm ${fmt(l.amt)}`})),...c.P.gifts.map(g=>({eid:g.eid,t:`${esc(g.name)}: tặng ${vq(g.qty)} × ${esc(pName(g.pid))}`}))];
   $('#promoBox').innerHTML=PB.length?`<div class="pbox"><b>Khuyến mãi đang áp dụng</b>${PB.map(x=>`<label class="row"><input type="checkbox" data-pt="${esc(x.eid)}" ${cart.offP.has(x.eid)?'':'checked'}><span>${x.t}</span></label>`).join('')}</div>`:'';
-  $('#sum').innerHTML=`<div><span class="mu">Tạm tính (${vq(cart.items.reduce((s,i)=>s+i.qty,0))} món)</span><span class="money">${fmt(c.sub)}</span></div>
+  $('#sum').innerHTML=`<div><span class="mu">Tạm tính (${vq(cart.items.reduce((s,i)=>s+i.qty,0))} món${ldTotal(cart.items)?', đã giảm từng món '+fmt(ldTotal(cart.items)):''})</span><span class="money">${fmt(c.sub)}</span></div>
    ${c.disc?`<div><span class="mu">Giảm giá${cart.dtype==='pct'?' '+c.dv+'%':''}</span><span class="money">−${fmt(c.disc)}</span></div>`:''}
    ${c.pd?`<div><span class="mu">Khuyến mãi sự kiện</span><span class="money">−${fmt(c.pd)}</span></div>`:''}
    ${c.ship?`<div><span class="mu">Phí ship ${cart.shipBy==='khach'?'khách trả':'shop chịu'}</span><span class="money">${cart.shipBy==='khach'?'+':''}${fmt(c.ship)}</span></div>`:''}
@@ -649,14 +669,14 @@ function billCanvas(o){const W=640,P=36,c=document.createElement('canvas'),x=c.g
   add(S.settings.shop||'Sổ bán hàng',{sz:30,b:1,c:1});add(`Đơn ${o.code} · ${fDT(o.ts)}`,{sz:18,mu:1,c:1});
   if(o.cid||o.cname!=='Khách lẻ')add(`Khách: ${o.cname}${o.phone?' · '+o.phone:''}`,{sz:20});if(o.addr)add('Giao: '+o.addr,{sz:20});if(o.due)add('Hẹn giao: '+o.due.split('-').reverse().join('/'),{sz:20});
   add('',{hr:1});
-  for(const i of o.items)add(`${i.name}${i.variant?' ('+i.variant+')':''} × ${vq(i.qty)}`,{sz:21,r:i.gift?'Quà tặng':fmt(i.qty*i.price)});
+  for(const i of o.items){add(`${i.name}${i.variant?' ('+i.variant+')':''} × ${vq(i.qty)}`,{sz:21,r:i.gift?'Quà tặng':fmt(i.qty*i.price)});if(ldOf(i))add(`Giá gốc ${fmt(i.base)}, giảm ${fmt(ldOf(i))} mỗi món`,{sz:17,mu:1})}
   add('',{hr:1});add('Tạm tính',{sz:20,r:fmt(o.sub)});if(o.disc-(o.pdisc||0))add('Giảm giá',{sz:20,r:'−'+fmt(o.disc-(o.pdisc||0))});(o.promo||[]).forEach(p=>add(p.name,{sz:20,r:'−'+fmt(p.amt)}));
   if(o.ship&&o.shipBy==='khach')add('Phí ship',{sz:20,r:fmt(o.ship)});add('TỔNG CỘNG',{sz:26,b:1,r:fmt(o.total)});if(o.adj)add('Trả hàng',{sz:20,r:'−'+fmt(o.adj)});
   add(o.cod==='pending'?'Thu hộ (COD)':'Đã thanh toán',{sz:20,r:fmt(paidSum(o))});if(balOf(o))add(preOpen(o)?'Còn thu khi giao':'Còn nợ',{sz:22,b:1,r:fmt(balOf(o)),red:1});
   const qa=o.status!=='cancelled'&&o.cod!=='pending'?balOf(o):0;
-  if(qa&&vqOn()){add('',{hr:1});add('Quét mã để chuyển khoản '+fmt(qa),{sz:20,b:1,c:1});add('',{qr:vqPayload(qa,o.code)});add(vqBank()+' · '+S.settings.vq.acc+(S.settings.vq.name?' · '+S.settings.vq.name:''),{sz:18,c:1,mu:1});add('Nội dung: '+asciiV(o.code),{sz:18,c:1,mu:1})}
+  if(!bkShow(o)){}else if(qa&&vqOn()){add('',{hr:1});add('Quét mã để chuyển khoản '+fmt(qa),{sz:20,b:1,c:1});add('',{qr:vqPayload(qa,o.code)});add(vqBank()+' · '+S.settings.vq.acc+(S.settings.vq.name?' · '+S.settings.vq.name:''),{sz:18,c:1,mu:1});add((S.settings.vqNoInfo?'Nội dung gợi ý: ':'Nội dung: ')+asciiV(o.code),{sz:18,c:1,mu:1})}
   else if(S.settings.bank){add('',{hr:1});add('Chuyển khoản',{sz:18,mu:1});add(S.settings.bank,{sz:20,b:1,wrap:1})}
-  add('',{gap:1});add('Cảm ơn quý khách!',{sz:20,c:1,mu:1});
+  add('',{gap:1});footL().forEach(t=>add(t,{sz:20,c:1,mu:1}));
   const wrapT=(t,mw,sz,b)=>{x.font=`${b?700:400} ${sz}px ${F}`;const w=t.split(' '),out=[];let cur='';for(const k of w){const tt=cur?cur+' '+k:k;if(x.measureText(tt).width>mw&&cur){out.push(cur);cur=k}else cur=tt}out.push(cur);return out};
   const logo=S.settings.logo,img=logo?new Image():null;
   const draw=()=>{let h=P+(img?96:0);const L2=lines.map(l=>{if(l.qr)return {...l,rows:[''],h:300};if(l.hr||l.gap)return {...l,rows:[''],h:l.hr?22:14};const mw=W-2*P-(l.r?170:0);const rows=wrapT(l.t,mw,l.sz,l.b);return {...l,rows,h:rows.length*l.sz*1.35+6}});h+=L2.reduce((a,l)=>a+l.h,0)+P;
@@ -722,7 +742,7 @@ function crc16(t){let c=0xFFFF;for(const ch of new TextEncoder().encode(t)){c^=c
 const tlv=(id,v)=>id+String(v.length).padStart(2,'0')+v;
 const asciiV=t=>String(t||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/[^A-Za-z0-9 \-.]/g,'').trim().slice(0,25);
 const vqOn=()=>{const v=S.settings.vq;return !!(v&&v.bin&&v.acc)};
-function vqPayload(amt,info){const v=S.settings.vq,mai=tlv('00','A000000727')+tlv('01',tlv('00',v.bin)+tlv('01',v.acc))+tlv('02','QRIBFTTA');
+function vqPayload(amt,info){if(S.settings.vqNoInfo)info='';const v=S.settings.vq,mai=tlv('00','A000000727')+tlv('01',tlv('00',v.bin)+tlv('01',v.acc))+tlv('02','QRIBFTTA');
   let t=tlv('00','01')+tlv('01',amt>0?'12':'11')+tlv('38',mai)+tlv('53','704')+(amt>0?tlv('54',String(Math.round(amt))):'')+tlv('58','VN')+(info?tlv('62',tlv('08',asciiV(info))):'')+'6304';return t+crc16(t)}
 const vqBank=()=>{const v=S.settings.vq||{};return (VQB.find(b=>b[1]===v.bin)||[v.bin||''])[0]};
 function qrDraw(x,text,left,top,size){const M=QR.encode(text),n=M.length,q=4,cell=size/(n+2*q);x.fillStyle='#fff';x.fillRect(left,top,size,size);x.fillStyle='#000';
@@ -730,17 +750,17 @@ function qrDraw(x,text,left,top,size){const M=QR.encode(text),n=M.length,q=4,cel
 function qrURL(text,size){const c=document.createElement('canvas');c.width=c.height=size;qrDraw(c.getContext('2d'),text,0,0,size);return c.toDataURL('image/png')}
 function qrSheet(amt,info,title,back){if(!vqOn()){toast('Chưa khai báo tài khoản nhận tiền trong Cài đặt');return}const v=S.settings.vq;
   openSheet(`<h3>${esc(title)}</h3><div style="background:#fff;border-radius:16px;padding:12px;text-align:center"><img src="${qrURL(vqPayload(amt,info),720)}" alt="Mã QR chuyển khoản" style="width:100%;max-width:340px;display:block;margin:0 auto">
-  <div style="color:#111;font-size:26px;font-weight:700;margin-top:4px">${fmt(amt)}</div><div style="color:#444;font-size:15px">${esc(vqBank())} · ${esc(v.acc)}${v.name?'<br>'+esc(v.name):''}</div>${info?`<div style="color:#666;font-size:14px;margin-top:4px">Nội dung: ${esc(asciiV(info))}</div>`:''}</div>
-  <p class="sm mu">Khách mở app ngân hàng bất kỳ, quét mã là số tiền và nội dung được điền sẵn. Kiểm tra tiền đã về tài khoản trước khi giao hàng.</p>
+  <div style="color:#111;font-size:26px;font-weight:700;margin-top:4px">${fmt(amt)}</div><div style="color:#444;font-size:15px">${esc(vqBank())} · ${esc(v.acc)}${v.name?'<br>'+esc(v.name):''}</div>${info?`<div style="color:#666;font-size:14px;margin-top:4px">${S.settings.vqNoInfo?'Nội dung gợi ý':'Nội dung'}: ${esc(asciiV(info))}</div>`:''}</div>
+  <p class="sm mu">Khách mở app ngân hàng bất kỳ, quét mã là ${S.settings.vqNoInfo?'số tiền được điền sẵn, khách tự gõ nội dung':'số tiền và nội dung được điền sẵn'}. Kiểm tra tiền đã về tài khoản trước khi giao hàng.</p>
   <div class="row" style="justify-content:flex-end">${back?`<button class="btn ghost" data-a="ord" data-id="${esc(back)}">Quay lại đơn</button>`:'<button class="btn ghost" data-a="close">Đóng</button>'}</div>`)}
 
 const HELP={
 "sale":["Bán hàng",[
  ["Tạo đơn", ["Chạm vào sản phẩm để thêm vào hóa đơn. Chạm tiếp để tăng số lượng, hoặc gõ số trực tiếp trong hóa đơn.", "Tìm nhanh bằng tên hoặc mã sản phẩm ở ô trên cùng, lọc theo nhóm bằng các chip.", "Bấm nút giỏ hàng để mở hóa đơn, kiểm tra rồi bấm Chốt đơn. Hóa đơn hiện ngay, không phải chờ mạng."]],
  ["Khách hàng", ["Gõ tên hoặc số điện thoại khách quen để chọn. Khách mới được tự lưu khi chốt đơn.", "Đơn còn nợ hoặc đặt trước bắt buộc có tên khách.", "Hạng thành viên của khách hiện ngay dưới ô tên."]],
- ["Thanh toán", ["Chọn Tiền mặt, Chuyển khoản, COD (shipper thu hộ) hoặc Ghi nợ.", "Ô Khách đã trả có sẵn các mức tiền để chạm nhanh. App tự tính tiền thối.", "Chọn Chuyển khoản rồi bấm Hiện mã QR cho khách quét: số tiền và nội dung được điền sẵn. Cần cài tài khoản nhận tiền trong Cài đặt."]],
+ ["Thanh toán", ["Chọn Tiền mặt, Chuyển khoản, COD (shipper thu hộ) hoặc Ghi nợ.", "Ô Khách đã trả có sẵn các mức tiền để chạm nhanh. App tự tính tiền thối.", "Chọn Chuyển khoản rồi bấm Hiện mã QR cho khách quét: số tiền và mã đơn được điền sẵn. Muốn khách tự gõ nội dung thì chọn Để khách tự gõ trong Cài đặt.", "Cần cài tài khoản nhận tiền trong Cài đặt."]],
  ["Giao hàng và đặt trước", ["Tích Đơn giao hàng khi phải giao. Ô này tự tích khi gõ hãng vận chuyển.", "Khách đặt trước: chọn Hẹn giao ngày. Tiền cọc nhập ở ô Khách đã trả, phần còn lại là còn thu khi giao, chưa tính là nợ.", "Theo dõi giao hàng ở tab Đơn hàng."]],
- ["Giảm giá và sự kiện", ["Giảm giá theo số tiền hoặc phần trăm ở ô Giảm giá.", "Sự kiện đang chạy tự áp dụng khuyến mãi và quà tặng. Bấm thanh sự kiện ở trên để xem hoặc tạo sự kiện."]],
+ ["Giảm giá và sự kiện", ["Giảm cả đơn: theo số tiền hoặc phần trăm ở ô Giảm giá.","Giảm riêng một món: trong hóa đơn bấm chữ giảm giá dưới tên món, chọn Giảm tiền/món, Giảm % hoặc Giá bán mới. Món được giảm hiện giá gốc gạch ngang, hóa đơn ghi rõ mức giảm. Thứ tự tính: giảm từng món, rồi khuyến mãi sự kiện, rồi giảm cả đơn.","Mức nhân viên được giảm từng món đặt ở Cài đặt › Giảm giá từng món.", "Sự kiện đang chạy tự áp dụng khuyến mãi và quà tặng. Bấm thanh sự kiện ở trên để xem hoặc tạo sự kiện."]],
  ["Chống bấm nhầm", ["Chạm 2, 3 lần liên tiếp vào Chốt đơn hay các nút Lưu chỉ được tính 1 lần.", "Chốt một đơn giống hệt đơn vừa chốt trong 2 phút, app hỏi lại trước khi tạo.", "Ở hộp hỏi lại, bấm Thôi để quay về đúng màn hình đang nhập, không mất số đã gõ."]],
  ["Lưu và đồng bộ", ["Ô nhỏ góc trên cho biết trạng thái: Đã đồng bộ là mọi thứ đã lên máy chủ.", "Đang đồng bộ (n): còn n mục đang gửi. Chưa đồng bộ (n): đang mất mạng, vẫn bán và nhập bình thường, có mạng lại app tự gửi bù.", "Lưu trên máy này: app đang chạy không có đồng bộ, dữ liệu chỉ nằm trên máy đó. Nên sao lưu thường xuyên."]]]],
 "orders":["Đơn hàng",[
@@ -778,7 +798,7 @@ const HELP={
 "report":["Báo cáo",[
  ["Đọc nhanh", ["Chọn khoảng thời gian ở trên. Ô lớn là doanh thu, lãi gộp, lãi ròng, kèm % so với kỳ trước.", "Tiền thu theo hình thức, tiền đã chi, dòng tiền ròng."]],
  ["Các mục", ["So với kỳ trước: chọn Kỳ liền trước, Cùng kỳ năm trước hoặc Tự chọn.", "Lời lỗ: doanh thu, giá vốn, chi phí, lãi ròng.", "Tiền đang nằm ở đâu: khách nợ, hàng tồn, nợ nhà cung cấp, tính đến hiện tại.", "Lãi theo sản phẩm, Làm ra và bán ra, Bán chạy nhất, Doanh thu theo người bán, Thất thoát kiểm kho, Hiệu quả sự kiện.", "Giá vốn hàng bán lấy theo giá vốn lúc bán, trừ phần khách trả lại."]],
- ["Cài đặt", ["Bánh răng góc trên: tên shop, logo, màu, cỡ chữ, tài khoản nhận tiền và mã QR, hạng thành viên, tài khoản chủ và nhân viên.", "Xóa toàn bộ dữ liệu phải xác nhận 2 bước, bước cuối gõ chữ XOA."]],
+ ["Cài đặt", ["Bánh răng góc trên: tên shop, logo, màu (có ô Tự chọn màu để chọn màu nền bất kỳ, nền tối hoặc nền sáng), cỡ chữ, tài khoản nhận tiền và mã QR, lời nhắn cuối hóa đơn, mức giảm giá từng món của nhân viên, hạng thành viên, tài khoản chủ và nhân viên.","Thông tin chuyển khoản trên hóa đơn: chọn Luôn hiện, Chỉ khi còn phải trả (đơn đã trả đủ thì không in tài khoản và mã QR) hoặc Không hiện.","Lời nhắn cuối hóa đơn: mỗi dòng gõ vào hiện thành một dòng ở cuối hóa đơn, ví dụ chính sách đổi trả, số Zalo đặt hàng. Để trống thì in Cảm ơn quý khách!", "Xóa toàn bộ dữ liệu phải xác nhận 2 bước, bước cuối gõ chữ XOA."]],
  ["Sao lưu", ["Cài đặt › Dữ liệu › Sao lưu: tải file dữ liệu về máy. Khôi phục từ file khi cần dựng lại.", "Khi có dữ liệu mới mà quá số ngày chưa sao lưu, đầu màn hình hiện cảnh báo với nút Sao lưu ngay và Để mai. Để mai thì sang ngày mai nhắc lại.", "Chọn mức nhắc trong Cài đặt › Dữ liệu: Mỗi ngày, 3 ngày, 7 ngày hoặc Tắt. Ở đó có ghi ngày sao lưu gần nhất.", "Tải xong nên đưa file lên Google Drive hoặc gửi vào Zalo của chính mình, phòng khi mất máy."]]]]};
 function helpKey(v){return v==='products'?'products-'+prMode:v==='customers'?'customers-'+(cuMode==='e'?'e':'c'):v}
 function helpSheet(k){const h=HELP[k]||HELP.sale,grp=k.startsWith('products')?[['products-p','Hàng hóa'],['products-m','Nguyên liệu'],['products-k','Kiểm kho'],['products-s','Nhà cung cấp']]:k.startsWith('customers')?[['customers-c','Khách hàng'],['customers-e','Nhân viên']]:null;
@@ -800,10 +820,10 @@ function renderOrders(){
 }
 function receipt(o){const L=[S.settings.shop||'Sổ bán hàng',`Đơn ${o.code} - ${fDT(o.ts)}`];
   if(o.cid||o.cname!=='Khách lẻ')L.push(`Khách: ${o.cname}${o.phone?' - '+o.phone:''}`);if(o.addr)L.push('Giao: '+o.addr);L.push('');
-  o.items.forEach(i=>L.push(`- ${i.code?i.code+' ':''}${i.name}${i.variant?' ('+i.variant+')':''} x${vq(i.qty)} = ${i.gift?'quà tặng':fmt(i.qty*i.price)}`));L.push('',`Tạm tính: ${fmt(o.sub)}`);
+  o.items.forEach(i=>L.push(`- ${i.code?i.code+' ':''}${i.name}${i.variant?' ('+i.variant+')':''} x${vq(i.qty)} = ${i.gift?'quà tặng':fmt(i.qty*i.price)}${ldOf(i)?` (giá gốc ${fmt(i.base)}, giảm ${fmt(ldOf(i))}/món)`:''}`));L.push('',`Tạm tính: ${fmt(o.sub)}`);
   if(o.disc-(o.pdisc||0))L.push(`Giảm giá: -${fmt(o.disc-(o.pdisc||0))}`);(o.promo||[]).forEach(p=>L.push(`${p.name}: -${fmt(p.amt)}`));if(o.ship&&o.shipBy==='khach')L.push(`Phí ship${o.carrier?' ('+o.carrier+')':''}: ${fmt(o.ship)}`);
   L.push(`TỔNG: ${fmt(o.total)}`);if(o.adj)L.push(`Trả hàng: -${fmt(o.adj)}`);L.push(`${o.cod==='pending'?'Thu hộ COD':'Đã trả'}: ${fmt(paidSum(o))}`);if(balOf(o))L.push(`${preOpen(o)?'Còn thu khi giao':'Còn nợ'}: ${fmt(balOf(o))}`);if(o.due)L.push('Hẹn giao: '+o.due.split('-').reverse().join('/'));
-  if(S.settings.bank)L.push('','Chuyển khoản: '+S.settings.bank);L.push('Cảm ơn quý khách!');return L.join('\n')}
+  if(S.settings.bank&&bkShow(o))L.push('','Chuyển khoản: '+S.settings.bank);L.push('',...footL());return L.join('\n')}
 function showOrder(id,fresh){const o=oById(id);if(!o)return;const live=o.status!=='cancelled',d=debtOf(o),hasRet=Object.keys(o.returns||{}).length;
   openSheet(`<h3>${fresh?'Đã chốt đơn ':''}${esc(o.code)}</h3><div class="row">${stLabel(o)}<span class="mu sm">${fDT(o.ts)}</span></div>
   ${o.dl&&live?`<div class="card" style="margin-top:8px"><b class="sm">Giao hàng${o.due?' · hẹn '+o.due.split('-').reverse().join('/'):''}</b>
@@ -811,7 +831,7 @@ function showOrder(id,fresh){const o=oById(id);if(!o)return;const live=o.status!
     ${(o.dlLog||[]).length?`<div class="sm mu" style="margin-top:4px">${o.dlLog.map(l=>DLS[l.s][0]+' '+fDT(l.ts)).join(' · ')}</div>`:''}
     ${role!=='staff'||true?`<div class="row" style="margin-top:8px">${o.dl==='wait'?`<button class="btn sky" data-a="dl-set" data-v="ship" data-id="${esc(o.id)}">Bắt đầu giao</button>`:''}${o.dl!=='done'?`<button class="btn pri" data-a="dl-set" data-v="done" data-id="${esc(o.id)}">Đã giao</button>`:''}${o.dl==='done'?`<button class="btn ghost" data-a="dl-set" data-v="ship" data-id="${esc(o.id)}">Chuyển lại Đang giao</button>`:''}</div>`:''}</div>`:''}
   ${o.cod==='pending'&&live?`<div class="card row" style="margin-top:8px;flex-wrap:nowrap"><span class="grow sm">Tiền COD ${fmt(paidSum(o))} chưa nhận từ hãng vận chuyển.</span><button class="btn sm sky" data-a="cod-one" data-id="${esc(o.id)}" style="flex:none">Đã nhận tiền</button></div>`:''}
-  <div style="margin-top:10px">${o.items.map(i=>`<div class="kv"><span>${esc(i.name)} ${i.variant?'<span class="mu">('+esc(i.variant)+')</span>':''} × ${vq(i.qty)}${rqi(o,i)?` <span class="badge yl">trả ${vq(rqi(o,i))}</span>`:''}</span><span class="money">${i.gift?'<span class="badge sky">Quà tặng</span>':fmt(i.qty*i.price)}</span></div>`).join('')}</div>
+  <div style="margin-top:10px">${o.items.map(i=>`<div class="kv"><span>${esc(i.name)} ${i.variant?'<span class="mu">('+esc(i.variant)+')</span>':''} × ${vq(i.qty)}${ldOf(i)?`<br><span class="sm mu"><s>${fmt(i.base)}</s> → ${fmt(i.price)} mỗi món</span>`:''}${rqi(o,i)?` <span class="badge yl">trả ${vq(rqi(o,i))}</span>`:''}</span><span class="money">${i.gift?'<span class="badge sky">Quà tặng</span>':fmt(i.qty*i.price)}</span></div>`).join('')}</div>
   <div class="kv"><span class="mu">Tạm tính</span><span class="money">${fmt(o.sub)}</span></div>
   ${o.disc-(o.pdisc||0)?`<div class="kv"><span class="mu">Giảm giá</span><span class="money">−${fmt(o.disc-(o.pdisc||0))}</span></div>`:''}${(o.promo||[]).map(p=>`<div class="kv"><span class="mu">Sự kiện: ${esc(p.name)}</span><span class="money">−${fmt(p.amt)}</span></div>`).join('')}
   ${o.ship?`<div class="kv"><span class="mu">Ship ${esc(o.carrier||'')} (${o.shipBy==='khach'?'khách trả':'shop chịu'})</span><span class="money">${fmt(o.ship)}</span></div>`:''}
@@ -1675,7 +1695,7 @@ function custForm(c){const v=c||{};openSheet(`<h3>${c?'Sửa khách hàng':'Thê
   <label class="f" for="kT">Hạng thành viên</label><select id="kT"><option value="auto" ${v.tierFix==null?'selected':''}>Tự động theo chi tiêu</option>${tiers().map((t,i)=>`<option value="${i}" ${v.tierFix!=null&&+v.tierFix===i?'selected':''}>${esc(t.n)}${t.d?' · ưu đãi '+vq(t.d)+'%':''}</option>`).join('')}</select>
   <div class="row" style="margin-top:14px">${c?`<button class="btn ghost pk" data-a="cust-del" data-id="${esc(c.id)}">Xóa</button>`:''}<span class="grow"></span><button class="btn ghost" data-a="close">Thôi</button><button class="btn pri" data-a="cust-save" data-id="${c?esc(c.id):''}">Lưu</button></div>`)}
 
-const APPVER='4.26 (13/12/2026)';
+const APPVER='4.29 (14/12/2026)';
 document.addEventListener('change',e=>{if(e.target.id==='dlOn'){$('#dlBox').hidden=!e.target.checked;e.target.dataset.t='1'}});
 document.addEventListener('input',e=>{if(e.target.id==='carrier'&&e.target.value.trim()&&!$('#dlOn').dataset.t&&!$('#dlOn').checked){$('#dlOn').checked=true;$('#dlBox').hidden=false}});
 /* ---------- giao diện ---------- */
@@ -1688,7 +1708,17 @@ const THEMES={
  sang:{n:'Sáng',bg:'#f3f4ee',pn:'#ffffff',pn2:'#eceee4',ln:'#d3d8c6',nav:'#ffffff',inp:'#ffffff',ink:'#16230f',mu:'#5b6650',sky:'#d6c8ff',skyt:'#5b2fc4',pk:'#6d3fd6',rd:'#c7364b',yl:'#a86f00',light:1}};
 const BTNS=[['#7c4ddf','Tím'],['#2f8f57','Xanh lá'],['#2f6fdf','Xanh dương'],['#13958c','Xanh ngọc'],['#e0701b','Cam'],['#d63a4a','Đỏ'],['#c93d85','Hồng'],['#a8790b','Vàng đồng']];
 const lum=hex=>{const c=hex.replace('#','').match(/../g).map(x=>{const v=parseInt(x,16)/255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*c[0]+.7152*c[1]+.0722*c[2]};
-const curTheme=()=>THEMES[S.settings.theme]||THEMES.reu;
+const hx2hsl=h=>{let [r,g,b]=h.replace('#','').match(/../g).map(x=>parseInt(x,16)/255);const mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2;let H=0,S2=0;
+  if(mx!==mn){const d=mx-mn;S2=l>.5?d/(2-mx-mn):d/(mx+mn);H=mx===r?((g-b)/d+(g<b?6:0)):mx===g?(b-r)/d+2:(r-g)/d+4;H*=60}return [H,S2*100,l*100]};
+const hsl2hx=(H,S2,L)=>{S2/=100;L/=100;const k=n=>(n+H/30)%12,a=S2*Math.min(L,1-L),f=n=>L-a*Math.max(-1,Math.min(k(n)-3,9-k(n),1));return '#'+[f(0),f(8),f(4)].map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('')};
+const mixH=(a,b,t)=>{const A=a.replace('#','').match(/../g).map(x=>parseInt(x,16)),B=b.replace('#','').match(/../g).map(x=>parseInt(x,16));return '#'+A.map((v,i)=>Math.round(v+(B[i]-v)*t).toString(16).padStart(2,'0')).join('')};
+/* Màu tự chọn: lấy màu người dùng chọn làm nền. Màu quá sáng cho nền tối (hoặc quá tối cho nền sáng) thì app chỉnh độ sáng để chữ vẫn dễ đọc. */
+function genTheme(c,mode){const [h,s0,l]=hx2hsl(c);const light=mode==='light';
+  if(!light){const bg=l<=24?c:hsl2hx(h,Math.min(s0,70),16);const s=hx2hsl(bg)[1];
+    return {n:'Tự chọn',bg,pn:mixH(bg,'#ffffff',.06),pn2:mixH(bg,'#ffffff',.11),ln:mixH(bg,'#ffffff',.24),nav:mixH(bg,'#000000',.32),inp:mixH(bg,'#000000',.16),ink:'#f6f4ec',mu:mixH(bg,'#ffffff',.7),sky:hsl2hx((h+30)%360,s<12?0:70,80),pk:s<12?'#7c4ddf':hsl2hx(h,Math.max(55,Math.min(s0,80)),52)}}
+  const bg=l>=90?c:hsl2hx(h,Math.min(s0,45),95);const s=hx2hsl(bg)[1];
+  return {n:'Tự chọn',bg,pn:'#ffffff',pn2:mixH(bg,'#000000',.04),ln:mixH(bg,'#000000',.15),nav:'#ffffff',inp:'#ffffff',ink:hsl2hx(h,Math.min(s0,40),12),mu:hsl2hx(h,Math.min(s0,15),38),sky:hsl2hx((h+30)%360,s<8?0:70,86),skyt:hsl2hx((h+30)%360,s<8?0:70,30),pk:s<8?'#6d3fd6':hsl2hx(h,Math.max(55,Math.min(s0,80)),40),rd:'#c7364b',yl:'#a86f00',light:1}}
+const curTheme=()=>{if(S.settings.theme==='custom'&&S.settings.tc&&okHex(S.settings.tc.c))return genTheme(S.settings.tc.c,S.settings.tc.m);return THEMES[S.settings.theme]||THEMES.reu};
 const okHex=v=>/^#[0-9a-f]{6}$/i.test(v||'');
 function applyTheme(){const t=curTheme(),r=document.documentElement.style,pk=okHex(S.settings.btn)?S.settings.btn:t.pk;
   const v={bg:t.bg,pn:t.pn,pn2:t.pn2,ln:t.ln,nav:t.nav,inp:t.inp,ink:t.ink,mu:t.mu,sky:t.sky,skyt:t.skyt||t.sky,pk,rd:t.rd||'#ff7d8c',yl:t.yl||'#ffd36b',pkt:lum(pk)>.42?'#16230f':'#fff'};
@@ -1696,7 +1726,8 @@ function applyTheme(){const t=curTheme(),r=document.documentElement.style,pk=okH
   const m=document.querySelector('meta[name=theme-color]');if(m)m.content=t.bg}
 function themeSection(){const cur=S.settings.theme||'reu',b=okHex(S.settings.btn)?S.settings.btn.toLowerCase():'';
   return `<h3 style="font-size:17px;margin-top:20px">Màu giao diện</h3>
-  <div class="tgrid">${Object.entries(THEMES).map(([k,t])=>`<button class="tsw ${k===cur?'on':''}" data-a="theme" data-v="${k}" style="background:${t.bg};color:${t.ink}"><span class="tp" style="background:${t.pn};border-color:${t.ln}"><i style="background:${t.sky}"></i><i style="background:${t.pk}"></i></span>${esc(t.n)}</button>`).join('')}</div>
+  <div class="tgrid">${Object.entries(THEMES).map(([k,t])=>`<button class="tsw ${k===cur?'on':''}" data-a="theme" data-v="${k}" style="background:${t.bg};color:${t.ink}"><span class="tp" style="background:${t.pn};border-color:${t.ln}"><i style="background:${t.sky}"></i><i style="background:${t.pk}"></i></span>${esc(t.n)}</button>`).join('')}${(()=>{const on=cur==='custom'&&S.settings.tc,t=on?curTheme():null;return `<label class="tsw ${on?'on':''}" style="position:relative;background:${on?t.bg:'conic-gradient(from 90deg,#c0392b,#e0a31b,#2f8f57,#2f6fdf,#7c4ddf,#c93d85,#c0392b)'};color:${on?t.ink:'#fff'}"><span class="tp" style="background:${on?t.pn:'rgba(0,0,0,.35)'};border-color:${on?t.ln:'transparent'}"><i style="background:${on?t.sky:'#fff'}"></i><i style="background:${on?t.pk:'#fff'}"></i></span><span style="${on?'':'text-shadow:0 1px 2px #000'}">Tự chọn màu</span><input type="color" id="themePick" value="${on?S.settings.tc.c:'#1e3a2f'}" aria-label="Tự chọn màu nền giao diện" style="position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;min-height:0;padding:0;border:0"></label>`})()}</div>
+  ${cur==='custom'&&S.settings.tc?`<div class="row" style="margin-top:8px;align-items:center"><span class="sm mu">Kiểu nền</span><div class="seg">${[['dark','Nền tối'],['light','Nền sáng']].map(([v,l])=>`<button data-a="tc-mode" data-v="${v}" class="${(S.settings.tc.m||'dark')===v?'on':''}">${l}</button>`).join('')}</div></div><p class="sm mu" style="margin:4px 0 0">Bấm ô Tự chọn màu để đổi màu khác. Nếu màu quá sáng hoặc quá tối so với kiểu nền, app tự chỉnh độ sáng để chữ dễ đọc.</p>`:''}
   <h3 style="font-size:17px;margin-top:16px">Màu nút</h3>
   <div class="row" style="gap:10px">${BTNS.map(([c,n])=>`<button class="csw ${b===c?'on':''}" data-a="btncol" data-v="${c}" style="background:${c}" aria-label="${n}" title="${n}"></button>`).join('')}
   <label class="csw cpick ${b&&!BTNS.some(x=>x[0]===b)?'on':''}" title="Tự chọn màu" style="background:${b&&!BTNS.some(x=>x[0]===b)?b:'conic-gradient(red,yellow,lime,cyan,blue,magenta,red)'}"><input type="color" id="btnPick" value="${b||curTheme().pk}" aria-label="Tự chọn màu nút"></label></div>
@@ -2012,7 +2043,7 @@ function renderReport(){
 }
 
 /* ---------- cài đặt, sao lưu ---------- */
-function settingsForm(){setTimeout(()=>{const p=$('#btnPick');if(p)p.addEventListener('change',async()=>{S.settings.btn=p.value.toLowerCase();applyTheme();await saveSettings();settingsForm()})},0);const lg=S.settings.logo;openSheet(`<h3>Cài đặt</h3>
+function settingsForm(){setTimeout(()=>{const tp=$('#themePick');if(tp){tp.addEventListener('input',()=>{const m=lum(tp.value)>.45?'light':'dark';S.settings.theme='custom';S.settings.tc={c:tp.value.toLowerCase(),m};applyTheme()});tp.addEventListener('change',async()=>{await saveSettings();settingsForm()})}},0);setTimeout(()=>{const p=$('#btnPick');if(p)p.addEventListener('change',async()=>{S.settings.btn=p.value.toLowerCase();applyTheme();await saveSettings();settingsForm()})},0);const lg=S.settings.logo;openSheet(`<h3>Cài đặt</h3>
   <label class="f">Logo cửa hàng</label>
   <div class="row"><div class="thumb" id="logoPrev" style="width:64px;height:64px;background:#fff">${lg&&/^data:image\//.test(lg)?`<img src="${esc(lg)}" alt="" style="object-fit:contain">`:'<span class="sm" style="color:#5d6a50">Logo</span>'}</div>
   <label class="btn sm" for="logoFile">${lg?'Đổi logo':'Tải logo lên'}</label><input type="file" id="logoFile" accept="image/*" hidden>${lg?'<button class="btn sm ghost pk" data-a="logo-clear">Bỏ logo</button>':''}</div>
@@ -2030,9 +2061,19 @@ function settingsForm(){setTimeout(()=>{const p=$('#btnPick');if(p)p.addEventLis
   <label class="f" for="sVqB">Ngân hàng</label><select id="sVqB"><option value="">Chưa chọn</option>${VQB.map(b=>`<option value="${b[1]}" ${(S.settings.vq||{}).bin===b[1]?'selected':''}>${esc(b[0])}</option>`).join('')}</select>
   <div class="two"><div><label class="f" for="sVqA">Số tài khoản</label><input id="sVqA" inputmode="numeric" autocomplete="off" value="${esc((S.settings.vq||{}).acc||'')}"></div>
   <div><label class="f" for="sVqN">Tên chủ tài khoản</label><input id="sVqN" autocomplete="off" autocapitalize="characters" value="${esc((S.settings.vq||{}).name||'')}" placeholder="NGUYEN VAN A"></div></div>
+  <label class="f">Nội dung chuyển khoản trong mã QR</label>
+  <div class="chips" style="flex-wrap:wrap;overflow:visible">${[[0,'Điền sẵn mã đơn'],[1,'Để khách tự gõ']].map(([v,l])=>`<button class="chip ${v===(S.settings.vqNoInfo?1:0)?'on':''}" data-a="set-vqinfo" data-v="${v}">${l}</button>`).join('')}</div>
+  <p class="sm mu" style="margin:4px 0 0">Để khách tự gõ: mã QR chỉ có tài khoản và số tiền, hóa đơn vẫn in mã đơn làm nội dung gợi ý. Điền sẵn mã đơn giúp bạn dò tiền về nhanh hơn.</p>
   ${vqOn()?'<button class="btn sm" style="margin-top:8px" data-a="vq-test">Tạo mã thử 1.000đ để quét kiểm tra</button>':''}
   <label class="f" for="sBank">Thông tin chuyển khoản dạng chữ trên hóa đơn</label><input id="sBank" value="${esc(S.settings.bank||'')}" placeholder="Ngân hàng, số tài khoản, tên chủ tài khoản">
+  <label class="f">Hiện thông tin chuyển khoản trên hóa đơn</label>
+  <div class="chips" style="flex-wrap:wrap;overflow:visible">${[['all','Luôn hiện'],['due','Chỉ khi còn phải trả'],['off','Không hiện']].map(([v,l])=>`<button class="chip ${v===(S.settings.billBank||'all')?'on':''}" data-a="set-bkshow" data-v="${v}">${l}</button>`).join('')}</div>
+  <p class="sm mu" style="margin:4px 0 0">Áp dụng cho mã QR và dòng chuyển khoản ở hóa đơn chữ, ảnh hóa đơn. Tin nhắn nhắc nợ vẫn kèm tài khoản để khách chuyển tiền.</p>
+  <label class="f" for="sFoot">Lời nhắn cuối hóa đơn</label><textarea id="sFoot" maxlength="400" style="min-height:96px" placeholder="Cảm ơn quý khách! Hẹn gặp lại.&#10;Đổi trả trong 3 ngày nếu còn nguyên tem.&#10;Đặt hàng: 0901 234 567 (Zalo)">${esc(S.settings.foot||'')}</textarea>
+  <p class="sm mu" style="margin:4px 0 0">Mỗi dòng hiện thành một dòng ở cuối hóa đơn, cả bản chữ và ảnh. Để trống thì in Cảm ơn quý khách!</p>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn pri" data-a="set-save">Lưu</button></div>
+  <h3 style="font-size:17px;margin-top:20px">Giảm giá từng món</h3><p class="sm mu" style="margin:0 0 6px">Nhân viên được giảm giá từng món khi tính tiền ở mức nào. Chủ luôn giảm được.</p>
+  <div class="chips" style="flex-wrap:wrap;overflow:visible">${[[0,'Không cho phép'],[5,'Tối đa 5%'],[10,'Tối đa 10%'],[20,'Tối đa 20%'],[-1,'Không giới hạn']].map(([v,l])=>`<button class="chip ${v===staffLdMax()?'on':''}" data-a="set-sld" data-v="${v}">${l}</button>`).join('')}</div>
   ${roleSection()}
   ${(S.settings.ecats||[]).length?`<h3 style="font-size:17px;margin-top:20px">Loại chi phí tự thêm</h3><div class="chips" style="flex-wrap:wrap">${S.settings.ecats.map(c=>`<button class="chip" data-a="ecat-del" data-v="${esc(c)}" aria-label="Bỏ loại ${esc(c)}">${esc(c)} ✕</button>`).join('')}</div><p class="sm mu" style="margin:4px 0 0">Bấm vào một loại để bỏ khỏi danh sách. Các khoản chi đã ghi với loại đó vẫn giữ nguyên.</p>`:''}
   <h3 style="font-size:17px;margin-top:20px">Dữ liệu</h3>
@@ -2086,6 +2127,14 @@ const A={
   'fb-reset':async()=>{const e=$('#fbE').value.trim();if(!e){toast('Nhập email trước');return}try{await fbAuth.sendPasswordResetEmail(e);toast('Đã gửi email đặt lại mật khẩu')}catch(er){toast(fbErr(er))}},
   'fb-out':async()=>{if(pendN()&&!await ask('Còn '+pendN()+' thay đổi chưa đồng bộ lên máy chủ. Đăng xuất bây giờ thì các thay đổi này chỉ còn trên máy này. Vẫn đăng xuất?','Vẫn đăng xuất'))return;if(!await ask('Đăng xuất đồng bộ trên máy này? Dữ liệu trên máy chủ vẫn giữ nguyên.','Đăng xuất'))return;closeSheet();await fbAuth.signOut()},
   'fb-link':()=>copyText(fbLinkOf()),
+  'ln-disc':b=>lnDiscForm(+b.dataset.i),
+  'ld-mode':b=>{LDM=b.dataset.v;lnDiscForm(LDK)},
+  'ld-ok':()=>{const i=cart.items[LDK];if(!i)return;if($('#ldV').value.trim()===''){toast('Nhập mức giảm');return}const r=ldPrev();if(r.over)return;const base=i.base||i.price;
+    if(r.np>=base){i.price=base;delete i.base}else{i.base=base;i.price=r.np}closeSheet();renderSale();toast(r.np>=base?'Đã bỏ giảm giá món này':'Đã giảm '+fmt(base-r.np)+' mỗi món')},
+  'ld-clear':()=>{const i=cart.items[LDK];if(i&&i.base){i.price=i.base;delete i.base}closeSheet();renderSale()},
+  'set-sld':async b=>{S.settings.staffLd=+b.dataset.v;b.parentNode.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===b));await saveSettings();toast('Đã lưu')},
+  'set-vqinfo':async b=>{if(+b.dataset.v)S.settings.vqNoInfo=1;else delete S.settings.vqNoInfo;b.parentNode.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===b));await saveSettings();toast('Đã lưu')},
+  'set-bkshow':async b=>{S.settings.billBank=b.dataset.v;b.parentNode.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===b));await saveSettings();toast('Đã lưu')},
   'list-more':b=>listMore(document.getElementById(b.dataset.l)),
   tobill:()=>{if(matchMedia('(max-width:899px)').matches){document.body.classList.add('billOpen');$('#bill').scrollTop=0;renderCart()}else $('#bill').scrollIntoView({behavior:'smooth'})},
   'bill-close':()=>{document.body.classList.remove('billOpen');renderCart()},
@@ -2297,6 +2346,7 @@ const A={
   'role-off':async()=>{if(!await ask('Tắt phân quyền? Mật khẩu chủ và toàn bộ tài khoản nhân viên sẽ bị xóa, ai mở app cũng dùng được mọi chức năng.','Tắt phân quyền'))return;
     delete S.settings.ownerHash;delete S.settings.recHash;S.settings.staff=[];await saveSettings();applyRole();toast('Đã tắt phân quyền');settingsForm()},
   theme:async b=>{S.settings.theme=b.dataset.v;applyTheme();await saveSettings();settingsForm()},
+  'tc-mode':async b=>{S.settings.tc={...S.settings.tc,m:b.dataset.v};applyTheme();await saveSettings();settingsForm()},
   btncol:async b=>{if(b.dataset.v)S.settings.btn=b.dataset.v;else delete S.settings.btn;applyTheme();await saveSettings();settingsForm()},
   zoom:b=>{try{localStorage.setItem(LS+'_zoom',b.dataset.v)}catch(e){}applyZoom();settingsForm()},
   cutier:b=>{cuTier=b.dataset.v;renderCustomers()},
@@ -2448,7 +2498,7 @@ const A={
     S.orders.filter(o=>o.ts>=s&&o.ts<e).sort((a,b)=>a.ts-b.ts).forEach(o=>rows.push([o.code,fDT(o.ts),o.cname,o.phone,o.items.map(i=>i.name+(i.variant?' '+i.variant:'')+' x'+i.qty).join('; '),o.sub,o.disc,o.ship,o.shipBy==='khach'?'Khách':'Shop',o.carrier,o.total,o.adj||0,paidSum(o),debtOf(o),o.method,o.status==='cancelled'?'Đã hủy':o.status==='returned'?'Có trả hàng':'Hoàn tất']));
     saveFile('don-hang-'+dKey(s)+'.csv','﻿'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\n'))},
   'logo-clear':async()=>{delete S.settings.logo;await saveSettings();renderHead();toast('Đã bỏ logo');settingsForm()},
-  'set-save':async()=>{S.settings.shop=$('#sShop').value.trim()||'Sổ bán hàng';S.settings.bank=$('#sBank').value.trim();{const bn=$('#sVqB').value,ac=$('#sVqA').value.replace(/[^0-9A-Za-z]/g,''),nm=asciiV($('#sVqN').value).toUpperCase();if(bn&&!ac){toast('Nhập số tài khoản nhận tiền');$('#sVqA').focus();return}S.settings.vq=bn&&ac?{bin:bn,acc:ac,name:nm}:null;if(!S.settings.bank&&S.settings.vq)S.settings.bank=vqBank()+' · '+ac+(nm?' · '+nm:'')}await saveSettings();renderHead();closeSheet();toast('Đã lưu cài đặt')},
+  'set-save':async()=>{S.settings.shop=$('#sShop').value.trim()||'Sổ bán hàng';S.settings.bank=$('#sBank').value.trim();S.settings.foot=$('#sFoot').value.replace(/\r/g,'').split('\n').map(x=>x.trim()).join('\n').trim().slice(0,400);{const bn=$('#sVqB').value,ac=$('#sVqA').value.replace(/[^0-9A-Za-z]/g,''),nm=asciiV($('#sVqN').value).toUpperCase();if(bn&&!ac){toast('Nhập số tài khoản nhận tiền');$('#sVqA').focus();return}S.settings.vq=bn&&ac?{bin:bn,acc:ac,name:nm}:null;if(!S.settings.bank&&S.settings.vq)S.settings.bank=vqBank()+' · '+ac+(nm?' · '+nm:'')}await saveSettings();renderHead();closeSheet();toast('Đã lưu cài đặt')},
   backup:async()=>{bkPend=0;const r=await saveFile('sao-luu-ban-hang-'+dKey(Date.now())+'.json',JSON.stringify({v:1,...S}));if(r==='ok')await bkDone();else if(r===undefined&&$('#dump'))bkPend=1},
   'bk-snooze':()=>{try{localStorage.setItem(LS+'_bksnz',dKey(Date.now()))}catch(e){}bkCheck();toast('Sẽ nhắc lại vào ngày mai')},
   'bk-days':async b=>{S.settings.bkDays=+b.dataset.v;await saveSettings();bkCheck();settingsForm()},
