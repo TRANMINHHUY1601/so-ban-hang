@@ -1,5 +1,5 @@
-/* Sổ bán hàng 4.31: lưu sẵn app để mở được khi mất mạng */
-const C='sbh-4.31';
+/* Sổ bán hàng 4.35: lưu sẵn app để mở được khi mất mạng */
+const C='sbh-4.35';
 const CORE=['./','index.html','config.js','manifest.webmanifest','icon-192.png','icon-512.png','fb/firebase-app-compat.js','fb/firebase-auth-compat.js','fb/firebase-firestore-compat.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
